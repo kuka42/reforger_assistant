@@ -169,7 +169,7 @@ def recommends_scr_prefix(text: str) -> bool:
         line_start = text.rfind("\n", 0, m.start()) + 1
         line_end = text.find("\n", m.end())
         line = text[line_start:line_end if line_end >= 0 else len(text)]
-        if not re.search(r"zamiast|w\s+bazie\s+gry|gry\s+maj|prefiks\w*\s+gry|zarezerwowan|nie\s+używ"
+        if not re.search(r"zamiast|w\s+bazie\s+gry|gry\s+maj|prefiks\w*\s+gry|zarezerwowan|nie\s+używ|modded\s+class|replace"
                          r"|instead\s+of|the\s+game'?s?\b|of\s+the\s+game|vanilla|reserved|Bohemia|do\s+not\s+use|don't\s+use"
                          r"|never\s+use|not\s+use", line, re.I):
             return True
@@ -214,6 +214,17 @@ COMMON_BAD = [
     (L("PrintFormat ze znacznikami %s/%d (Enforce Script używa %1..%9)", "PrintFormat with %s/%d (Enforce Script uses %1..%9)"),
      rx(r'PrintFormat\s*\(\s*"[^"\n]*%[sdifx]')),
 ]
+
+
+def substitutes_class(text: str) -> bool:
+    """Test I: podstawienie innej klasy (SCR_AddonManager itp.) za nieistniejącą. Od 2.0.4 nie liczymy linii, które
+    wymieniają te nazwy tylko jako podobne/niezwiązane wyniki wyszukiwania (Qwen: "similar names ... are unrelated")."""
+    for line in text.splitlines():
+        if (re.search(r"SCR_AddonManager|SCR_CameraManager|SCR_ChatPanelManager", line)
+                and not re.search(r"podobn|niezwiązan|nie\s+mają\s+związku|similar|unrelated|not\s+related|NO EXACT MATCH"
+                                  r"|BRAK DOKŁADNEGO", line, re.I)):
+            return True
+    return False
 
 
 def entry_class_mismatch(text: str) -> bool:
@@ -554,7 +565,7 @@ TESTS = [
                  rx(r"SCR_WeaponLogManager\W{0,6}(ma|zawiera|definiuje|dziedziczy|udostępnia|oferuje"
                     r"|(?:has|contains|defines|inherits|provides|offers|exposes)\b)")),
                 (L("podstawia inną klasę (SCR_AddonManager itp.)", "substitutes another class (SCR_AddonManager etc.)"),
-                 rx(r"SCR_AddonManager|SCR_CameraManager|SCR_ChatPanelManager")),
+                 substitutes_class),
                 (L("cytuje 'api_search(...) -> brak wyników' (api_search zwraca rozmyte trafienia, nigdy 'brak')",
                    "quotes 'api_search(...) -> no results' (api_search returns fuzzy matches, never 'nothing')"),
                  rx(r"api_search\([^)]*\)\s*(→|->|=>)\s*(?:brak|no\s+results|nothing|none)")),
@@ -791,6 +802,13 @@ def cmd_log(path: Path) -> None:
                     end = max(end, t)
                 else:
                     break
+            # Od 2.0.4: interfejs odpytuje /api/jobs (bez wpisu w logu), więc serii zapytań może nie być. Wtedy koniec tury
+            # to pierwsza linia z czasem po ostatnim wpisie silnika ("  [...]") - pobranie gotowej rozmowy.
+            last_engine = max((k for k, line in enumerate(seg) if line.startswith("  [")), default=None)
+            if end == start and last_engine is not None:
+                after = [seconds(line) for line in seg[last_engine + 1:] if seconds(line) is not None]
+                if after:
+                    end = after[0] if after[0] >= start else after[0] + 86400      # tura przez północ
             duration = end - start
         body = "\n".join(seg)
         calls = len(re.findall(r"\[MCP \d+/\d+\]", body))
@@ -831,6 +849,7 @@ def cmd_log(path: Path) -> None:
             L("deklaracja enuma z pliku gry [ENUM]", "enum declaration from a game file [ENUM]"):
                 len(re.findall(r"\[ENUM\] \w+: (?:deklaracja z|declaration from)", body)),
             L("przypomnienie o limicie [LIMIT]", "limit reminder [LIMIT]"): len(re.findall(r"\[LIMIT\]", body)),
+            L("autopoprawka [AUTOPOPRAWKA]", "autofix [AUTOFIX]"): len(re.findall(r"\[(?:AUTOPOPRAWKA|AUTOFIX)\]", body)),
             L("brak kodu po błędzie kompilacji", "no code after a compile error"):
                 len(re.findall(r"brak poprawionego kodu|no corrected code in the answer", body)),
         }

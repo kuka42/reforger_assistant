@@ -353,6 +353,8 @@ HINT_BUDGET = (                       # {used} {limit} {ledger}
     "[Uwaga systemowa] Wykorzystano {used} z {limit} wywołań narzędzi w tej turze. {ledger} "
     "Sprawdzaj już tylko nazwy, których nadal brakuje do odpowiedzi (najpierw odczytaj plik klasy, której dotyczy "
     "pytanie, jeśli jeszcze go nie czytałeś). Gdy masz dość danych, napisz odpowiedź; czego nie znalazłeś, opisz wprost.")
+FOOTER_USER_SIDE = ("\n\n_[Nazwy z Twojego kodu (np. klasy Twojego moda), których narzędzia nie mogą potwierdzić, "
+                    "bo czytają tylko pliki gry: {names}. Asystent przyjął je tak, jak je podałeś.]_")       # {names}
 NOTE_ENUM_DECL = ("\n[Silnik: deklaracja '{name}' z pliku gry {path} (dosłowny fragment; tylko te wartości istnieją):\n"
                   "```c\n{decl}\n```]")                                                            # {name} {path} {decl}
 

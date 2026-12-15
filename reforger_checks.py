@@ -683,9 +683,11 @@ def _syntax_findings(code: str) -> list[str]:
     lines = _strip_code_noise(code).split("\n")
     out = []
     for pattern, message in SYNTAX_RULES:
-        hit = next((ln.strip() for ln in lines if pattern.search(ln)), None)
-        if hit is not None:
-            out.append(f"{message}: `{hit[:90]}`")
+        hits = [ln.strip() for ln in lines if pattern.search(ln)]
+        if hits:
+            # od 2.0.4: liczba pozostałych wystąpień (model poprawiał jedno, drugie zostawało)
+            more = tr(f" (+{len(hits) - 1} w innych liniach)", f" (+{len(hits) - 1} in other lines)") if len(hits) > 1 else ""
+            out.append(f"{message}: `{hits[0][:90]}`{more}")
     return out
 
 
@@ -983,7 +985,7 @@ def _annotate_answer(answer: str, files: dict[str, str], meta: dict, syntax: lis
     for pos, path, kind in marks:
         inserts.append((pos, (MARK_UNREAD_BLOCK if kind == "unread" else MARK_QUOTE_BLOCK).format(path=path)))
     for problem in syntax or []:
-        hit = re.search(r"`([^`]+)`\s*$", problem)
+        hit = re.search(r"`([^`]+)`(?:\s*\([^()]*\))?\s*$", problem)
         needle = _norm_code(hit.group(1)) if hit else ""
         for m in _API_CODE_BLOCK_RE.finditer(answer):
             if needle and needle in _norm_code(m.group(2)):
@@ -1054,3 +1056,78 @@ def _entry_class_pairs(answer: str) -> list[tuple[str, str]]:
             if len(twins) == 1 and (entry, twins[0]) not in out:
                 out.append((entry, twins[0]))
     return out
+
+
+# ---------------------------------------------------------------- od 2.0.4: autopoprawka prostego operatora ?:
+# Enforce Script nie ma operatora ?: (BK: enforceScript-language.md). Modele (gpt-oss, Qwen) uparcie go używają, a runda
+# poprawkowa bez narzędzi potrafi wrócić pusta (Qwen, gra "sapper": błąd przetrwał do kompilacji). Prostą instrukcję
+# "x = warunek ? a : b;" albo "return warunek ? a : b;" silnik zamienia sam na if/else; resztę zgłasza kontrola składni.
+_TERNARY_ASSIGN_RE = re.compile(
+    r"^(?P<ind>[ \t]*)(?:(?P<type>(?:ref\s+)?[A-Za-z_][\w<>,]*)\s+)?(?P<lhs>[A-Za-z_][\w.]*(?:\[[^\]\n]*\])*)\s*=(?![=])\s*"
+    r"(?P<cond>[^?:;]+?)\s*\?\s*(?P<a>[^?:;]+?)\s*:\s*(?P<b>[^?:;]+?)\s*;\s*$")
+_TERNARY_RETURN_RE = re.compile(r"^(?P<ind>[ \t]*)return\s+(?P<cond>[^?:;]+?)\s*\?\s*(?P<a>[^?:;]+?)\s*:\s*(?P<b>[^?:;]+?)\s*;\s*$")
+_BRACELESS_BODY_RE = re.compile(r"^\s*(?:(?:else\s+)?if\s*\(.*\)|else|for\s*\(.*\)|foreach\s*\(.*\)|while\s*\(.*\))\s*$")
+_TYPE_WORDS_BLOCKED = {"return", "else", "new", "delete", "case", "if", "while", "for", "foreach"}
+
+
+def _strip_outer_parens(expr: str) -> str:
+    expr = expr.strip()
+    if expr.startswith("(") and expr.endswith(")"):
+        depth = 0
+        for i, ch in enumerate(expr):
+            depth += ch == "("
+            depth -= ch == ")"
+            if depth == 0 and i < len(expr) - 1:
+                return expr               # nawias zamyka się wcześniej: "(a) == (b)"
+        return expr[1:-1].strip()
+    return expr
+
+
+def _fix_ternary_line(line: str, prev: str) -> list[str] | None:
+    strings: list[str] = []
+    masked = re.sub(r'"(?:\\.|[^"\\\n])*"', lambda m: strings.append(m.group(0)) or f"\x00{len(strings) - 1}\x00", line)
+    if "//" in masked or "/*" in masked or masked.count("?") != 1 or masked.count(":") != 1:
+        return None
+    if _BRACELESS_BODY_RE.match(prev or ""):
+        return None                       # instrukcja jest ciałem if/else bez klamer: kilka linii zmieniłoby sens
+    restore = lambda s: re.sub(r"\x00(\d+)\x00", lambda m: strings[int(m.group(1))], s)  # noqa: E731
+    m = _TERNARY_RETURN_RE.match(masked)
+    if m:
+        ind, cond, a, b = m.group("ind"), m.group("cond"), m.group("a"), m.group("b")
+        step = "\t" if "\t" in ind or not ind else "    "
+        return [restore(x) for x in (f"{ind}if ({_strip_outer_parens(cond)})", f"{ind}{step}return {a};",
+                                     f"{ind}else", f"{ind}{step}return {b};")]
+    m = _TERNARY_ASSIGN_RE.match(masked)
+    if not m or (m.group("type") or "").split()[-1:] in ([w] for w in _TYPE_WORDS_BLOCKED):
+        return None
+    ind, typ, lhs = m.group("ind"), m.group("type"), m.group("lhs")
+    cond, a, b = m.group("cond"), m.group("a"), m.group("b")
+    step = "\t" if "\t" in ind or not ind else "    "
+    out = [f"{ind}{typ} {lhs};"] if typ else []
+    out += [f"{ind}if ({_strip_outer_parens(cond)})", f"{ind}{step}{lhs} = {a};", f"{ind}else", f"{ind}{step}{lhs} = {b};"]
+    return [restore(x) for x in out]
+
+
+def _fix_ternaries(answer: str) -> tuple[str, list[str]]:
+    """(tekst, zamienione linie) - prosta instrukcja z ?: w blokach kodu Enforce Script zamieniona na if/else."""
+    fixed: list[str] = []
+
+    def fix_block(m: re.Match) -> str:
+        lang, body = m.group(1), m.group(2)
+        if lang.lower() in _NON_CODE_LANGS or _PREFAB_LIKE_RE.search(body) or "?" not in body:
+            return m.group(0)
+        lines = body.split("\n")
+        out: list[str] = []
+        prev = ""
+        for line in lines:
+            repl = _fix_ternary_line(line, prev) if "?" in line else None
+            if repl:
+                fixed.append(line.strip())
+                out.extend(repl)
+            else:
+                out.append(line)
+            if line.strip():
+                prev = line
+        return m.group(0).replace(body, "\n".join(out), 1)
+
+    return _API_CODE_BLOCK_RE.sub(fix_block, answer), fixed

@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 
 
-VERSION = "2.0.3"
+VERSION = "2.0.4"
 
 # Ścieżki (od 1.9.0 ustawiane także w interfejsie): zmienna środowiskowa > assistant_web_data/settings.json
 # > wartość domyślna poniżej. Zmiana w interfejsie obowiązuje od następnego uruchomienia.
@@ -87,7 +87,7 @@ if EMERGENCY_IN_HISTORY not in ("placeholder", "keep"):
 
 def config_summary() -> str:
     if LANG == "en":
-        return (f"[CONFIG] version={VERSION} model={MODEL} num_ctx={NUM_CTX} "
+        return (f"[CONFIG] version={VERSION} default_model={MODEL} default_num_ctx={NUM_CTX} "
                 f"num_predict={OLLAMA_NUM_PREDICT if OLLAMA_NUM_PREDICT > 0 else 'unlimited'} "
                 f"temperature={OLLAMA_TEMPERATURE} think={OLLAMA_THINK or '-'} "
                 f"max_MCP_calls={MAX_TOOL_CALLS} tool_result={MAX_TOOL_RESULT_CHARS} "
@@ -97,7 +97,7 @@ def config_summary() -> str:
                 f"reasoning_in_turn={THINKING_KEEP_CHARS if THINKING_KEEP_CHARS >= 0 else 'all'} "
                 f"api_check={API_CHECK_MODE} knowledge_before_code={KB_CHECK_MODE} "
                 f"stream={'on' if OLLAMA_STREAM else 'off'} reasoning_abort={THINK_ABORT_TOKENS or 'off'} language={LANG}")
-    return (f"[CONFIG] wersja={VERSION} model={MODEL} num_ctx={NUM_CTX} "
+    return (f"[CONFIG] wersja={VERSION} model_domyślny={MODEL} num_ctx_domyślny={NUM_CTX} "
             f"num_predict={OLLAMA_NUM_PREDICT if OLLAMA_NUM_PREDICT > 0 else 'bez limitu'} "
             f"temperature={OLLAMA_TEMPERATURE} think={OLLAMA_THINK or '-'} "
             f"max_wywołań_MCP={MAX_TOOL_CALLS} wynik_narzędzia={MAX_TOOL_RESULT_CHARS} "

@@ -103,6 +103,7 @@ try:
         NOTE_ENUM_DECL,
         HINT_COMPILE_FULL_CODE,
         HINT_BUDGET,
+        FOOTER_USER_SIDE,
         DOC_HIERARCHY_SOURCE,
         TOOL_ACTION_BLOCKED,
         SYSTEM_PROMPT,
@@ -236,6 +237,7 @@ try:
         _collapse_repeats,
         _annotate_answer,
         _sync_entry_classes,
+        _fix_ternaries,
         _enum_refs,
         _enum_values,
         _word_seen,
@@ -1405,6 +1407,10 @@ def _clean_answer_text(text: str) -> str:
         if rep:
             print(tr(f"  [POWTÓRZENIA] usunięto {rep} powtórzonych linii (zapętlenie modelu)",
                      f"  [REPEATS] removed {rep} repeated lines (model loop)"), flush=True)
+        text, ternaries = _fix_ternaries(text)
+        for line in ternaries:
+            print(tr(f"  [AUTOPOPRAWKA] operator ?: zamieniony na if/else: `{line[:100]}`",
+                     f"  [AUTOFIX] ?: operator replaced with if/else: `{line[:100]}`"), flush=True)
         text, renamed = _sync_entry_classes(text)
         for old_name, new_name in renamed:
             print(tr(f"  [AUTOPOPRAWKA] wpis .et: klasa {old_name} -> {new_name} (jak nowa klasa w skrypcie)",
@@ -1549,7 +1555,7 @@ def _finish_without_tools(question: str, messages: list[dict], model: str, num_c
             if API_CHECK_MODE == "fix":
                 try:
                     _prepare_api_evidence(text, meta, session_files, mcp)
-                    api = _api_problems(text, meta, session_files)
+                    api = _split_user_side(_api_problems(text, meta, session_files), _user_side_names(messages))[0]
                     syntax = _syntax_problems(text)
                 except Exception as exc:  # j.w.
                     print(tr(f"  [API] kontrola (bez narzędzi) pominięta z powodu błędu: {exc!r}",
@@ -1566,7 +1572,8 @@ def _finish_without_tools(question: str, messages: list[dict], model: str, num_c
             draft = [{"role": "assistant", "content": content}, {"role": "user", "content": hint}]
             reason = " + ".join(r for r, on in ((tr("cytaty", "quotes"), quote), ("API", api),
                                                 (tr("składnia", "syntax"), syntax)) if on)
-            second = _final_without_tools(messages + draft[:1], model, num_ctx, hint, ("low",), reason)
+            # Od 2.0.4: drugie podejście bez poziomu "low" (Qwen przy "low" potrafił zwrócić pustą poprawkę).
+            second = _final_without_tools(messages + draft[:1], model, num_ctx, hint, ("low", None), reason)
             if second and sum(map(len, problems_of(second))) < len(quote) + len(api) + len(syntax):
                 print(tr("  [SZKIC] poprawka bez narzędzi przyjęta", "  [DRAFT] fix without tools accepted"), flush=True)
                 content = second
@@ -1588,6 +1595,33 @@ def _finish_without_tools(question: str, messages: list[dict], model: str, num_c
     compact_finished_history(messages)
     phase(tr("Odpowiedź gotowa (synteza awaryjna)", "Answer ready (emergency synthesis)"))
     return content + footer
+
+
+def _user_side_names(messages: list[dict]) -> set[str]:
+    """Od 2.0.4: klasy z wiadomości użytkownika, których nie zna gra (np. KUKA_KNSProgram z jego własnego moda), oraz metody,
+    które kod użytkownika sam definiuje. Narzędzia BK ich nie potwierdzą (czytają tylko grę), więc runda poprawkowa
+    o nie byłaby marnowana: zostają w stopce jako niesprawdzalne, a poprawka dotyczy prawdziwych problemów."""
+    names: set[str] = set()
+    for m in messages:
+        if m.get("role") != "user" or m.get("_draft") or not isinstance(m.get("content"), str):
+            continue
+        text = m["content"]
+        for cls in re.findall(r"\b([A-Z][A-Za-z0-9]*_[A-Za-z0-9_]+)\b", text):
+            if cls.isupper() or cls.startswith("SCR_") or (DOCS and DOCS.knows(cls)):
+                continue                  # stałe (ACTION_PAN_UP), klasy gry
+            names.add(cls)
+        names.update(re.findall(r"^\s*(?:override\s+|protected\s+|private\s+|static\s+)*[A-Za-z_][\w<>,]*\s+"
+                                r"([A-Za-z_]\w*)\s*\([^;\n]*\)\s*$", text, re.M))
+    return names
+
+
+def _split_user_side(problems: list[str], names: set[str]) -> tuple[list[str], list[str]]:
+    """(problemy do poprawy, problemy dotyczące nazw z kodu użytkownika)."""
+    if not names:
+        return problems, []
+    pat = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(names, key=len, reverse=True))) + r")\b")
+    user = [p for p in problems if pat.search(p)]
+    return [p for p in problems if p not in user], user
 
 
 def _short_question(question: str, cap: int = 600) -> str:
@@ -1629,7 +1663,8 @@ def ask(question: str, messages: list[dict], mcp: MCPStdioClient,
             cut = answer.find("\n\n_[")
             body, tail = (answer[:cut], answer[cut:]) if cut >= 0 else (answer, "")
             meta_now, files_now = _session_meta(messages), _session_files(messages)
-            api_now = _api_problems(body, meta_now, files_now) if API_CHECK_MODE == "fix" else []
+            api_now = (_split_user_side(_api_problems(body, meta_now, files_now), _user_side_names(messages))[0]
+                       if API_CHECK_MODE == "fix" else [])
             body, marked = _annotate_answer(body, files_now, meta_now,
                                             _syntax_problems(body) if API_CHECK_MODE == "fix" else [], api_now)
             if marked:
@@ -1796,7 +1831,7 @@ def _ask_impl(question: str, messages: list[dict], mcp: MCPStdioClient,
                         "\n\n[Note: the answer is incomplete; the retry did not succeed.]")
             api_footer = ""
             kb_hint = None
-            problems, syntax = [], []
+            problems, syntax, user_side = [], [], []
             if (KB_CHECK_MODE == "on" and content and kb_rounds < 1 and first_draft is None and not meta.get("kb_this_turn")
                     and "wb_knowledge" in getattr(mcp, "tools", {}) and count < MAX_TOOL_CALLS):
                 try:
@@ -1852,6 +1887,11 @@ def _ask_impl(question: str, messages: list[dict], mcp: MCPStdioClient,
                              f"niepotwierdzonych: {bad_n}",
                              f"  [LINES] line number references: {refs}; numbers from views in the conversation: {seen_n}; "
                              f"unconfirmed: {bad_n}"), flush=True)
+            problems, user_side = _split_user_side(problems, _user_side_names(messages))
+            if user_side:
+                print(tr("  [API] nazwy z kodu użytkownika (narzędzia ich nie potwierdzą, bez rundy poprawkowej): ",
+                         "  [API] names from the user's code (tools cannot confirm them, no fix round): ")
+                      + "; ".join(user_side)[:600], flush=True)
             api_fixable = API_CHECK_MODE == "fix" and bool(problems or syntax)
             # Od 2.0.3: po zgłoszonym błędzie kompilacji odpowiedź bez bloku kodu (sam opis poprawki) to też problem.
             need_code = bool(meta.get("compile_turn")) and content and "```" not in content
@@ -1892,8 +1932,9 @@ def _ask_impl(question: str, messages: list[dict], mcp: MCPStdioClient,
                              f"  [DRAFT] the fixed version has more problems ({now} > {before}) - the first draft stays"),
                           flush=True)
                     content, problems, syntax, quote = first_draft
-            if API_CHECK_MODE == "fix" and (problems or syntax):
+            if API_CHECK_MODE == "fix" and (problems or syntax or user_side):
                 api_footer = (_api_footer(problems) if problems else "") + (
+                    FOOTER_USER_SIDE.format(names="; ".join(user_side)) if user_side else "") + (
                     FOOTER_SYNTAX.format(problems="; ".join(syntax)) if syntax else "")
             messages.append({"role": "assistant", "content": content})
             compact_finished_history(messages)

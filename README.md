@@ -173,7 +173,8 @@ The assistant never reads your own mod project files and never writes anything.
 **Checks of the answer**
 * **Quote verifier:** every code block attributed to a game file is compared with the file read in this conversation. A quote that is not in the file, a file that was not read, or line numbers the model never saw in a file view start a fix round. Log: `[VERIFY]`, `[LINES]`.
 * **API check:** class and method names in code must appear in tool results (also through base classes). It also checks base classes in `class X : Y`, `modded class X`, `override` methods, enum values, return types in assignments, a `SCR_` prefix on new mod classes (`SCR_` belongs to the game), `.et` entries written as JSON, `PrintFormat` with `%s` instead of `%1`.
-* **Syntax:** `0.5f`, `?:`, `?.`, `GetComponent<T>()` and other syntax that Enforce Script does not accept.
+* **Syntax:** `0.5f`, `?:`, `?.`, `GetComponent<T>()`, `string.Len()` (it is `Length()`) and other syntax that Enforce Script does not accept. A simple `x = cond ? a : b;` or `return cond ? a : b;` is rewritten to `if / else` by the engine itself (`[AUTOFIX]`).
+* **Your own code:** classes from your messages that the game does not know (e.g. your own mod's classes) cannot be confirmed by the tools, which read only the game. They do not trigger a fix round; they are listed in a separate note under the answer.
 * **Knowledge before code:** for the model's own code the engine compares it with patterns from the BK knowledge base (`[KB]`).
 * **After a compile error** pasted by the user, the answer must contain the whole corrected script, not just a description.
 * Fix rounds see the rejected draft; if the fix is worse than the first draft, the first draft stays (`[DRAFT]`). Problems that survived are marked in the text with `⚠` (`[MARKS]`).
@@ -423,7 +424,8 @@ Asystent nigdy nie czyta plików Twojego projektu moda i niczego nie zapisuje.
 **Kontrole odpowiedzi**
 * **Weryfikator cytatów:** każdy blok kodu przypisany do pliku gry jest porównywany z plikiem odczytanym w tej rozmowie. Cytat, którego nie ma w pliku, powołanie na nieodczytany plik albo numery linii, których model nie widział w widoku pliku, uruchamiają rundę poprawkową. W logu: `[VERIFY]`, `[LINIE]`.
 * **Kontrola API:** nazwy klas i metod w kodzie muszą występować w wynikach narzędzi (także przez klasy bazowe). Sprawdzane są też klasy bazowe w `class X : Y`, `modded class X`, metody `override`, wartości enumów, typy zwracane przy przypisaniu, prefiks `SCR_` w nowych klasach moda (`SCR_` należy do gry), wpisy `.et` zapisane jako JSON, `PrintFormat` z `%s` zamiast `%1`.
-* **Składnia:** `0.5f`, `?:`, `?.`, `GetComponent<T>()` i inne konstrukcje, których Enforce Script nie przyjmuje.
+* **Składnia:** `0.5f`, `?:`, `?.`, `GetComponent<T>()`, `string.Len()` (poprawnie `Length()`) i inne konstrukcje, których Enforce Script nie przyjmuje. Prostą instrukcję `x = warunek ? a : b;` albo `return warunek ? a : b;` silnik sam zamienia na `if / else` (`[AUTOPOPRAWKA]`).
+* **Twój własny kod:** klas z Twoich wiadomości, których gra nie zna (np. klas Twojego moda), narzędzia nie potwierdzą, bo czytają tylko grę. Nie uruchamiają one rundy poprawkowej; są wymienione w osobnej uwadze pod odpowiedzią.
 * **Wiedza przed kodem:** własny kod modelu silnik porównuje ze wzorcami z bazy wiedzy BK (`[KB]`).
 * **Po błędzie kompilacji** wklejonym przez użytkownika odpowiedź musi zawierać cały poprawiony skrypt, a nie tylko opis.
 * Rundy poprawkowe widzą odrzucony szkic; jeśli poprawka jest gorsza od pierwszego szkicu, zostaje pierwszy szkic (`[SZKIC]`). Problemy, które przetrwały, są oznaczone w treści znakiem `⚠` (`[OZNACZENIA]`).

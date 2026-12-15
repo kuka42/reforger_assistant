@@ -348,6 +348,8 @@ HINT_BUDGET = (                       # {used} {limit} {ledger}
     "[System note] {used} of {limit} tool calls in this turn are used. {ledger} "
     "Check only the names still missing for the answer (first read the file of the class the question is about, "
     "if you have not read it yet). When you have enough data, write the answer; describe what you did not find directly.")
+FOOTER_USER_SIDE = ("\n\n_[Names from your code (e.g. classes of your own mod) that the tools cannot confirm, "
+                    "because they read only the game files: {names}. The assistant used them as you gave them.]_")  # {names}
 NOTE_ENUM_DECL = ("\n[Engine: declaration of '{name}' from the game file {path} (verbatim excerpt; only these values exist):\n"
                   "```c\n{decl}\n```]")                                                              # {name} {path} {decl}
 

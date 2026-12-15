@@ -143,6 +143,11 @@ SYNTAX_RULES = (
         "Typ.Cast(owner.FindComponent(Typ))",
         "a call with a type parameter (e.g. GetComponent<T>()) does not exist in Enforce Script - get a component with "
         "Type.Cast(owner.FindComponent(Type))")),                                                  # od 1.8.6
+    (re.compile(r"\.\s*Len\s*\(\s*\)"),                                                       # od 2.0.4
+     tr("Len() nie istnieje - długość tekstu to string.Length(), liczba elementów tablicy to Count() "
+        "(kompilator: Undefined function 'string.Len')",
+        "Len() does not exist - string length is string.Length(), array size is Count() "
+        "(compiler: Undefined function 'string.Len')")),
     (re.compile(r'(?<![\w."])\d+(?:\.\d+)?\s*\+\s*""'),
      tr('liczba + tekst (3 + "tekst") to błąd parsowania - tekst musi być po lewej ("tekst" + 3)',
         'number + text (3 + "text") is a parse error - the text must be on the left ("text" + 3)')),
